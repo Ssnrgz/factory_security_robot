@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- Test object for the anomaly patrol: not part of the reference map. -->
+<sdf version="1.6">
+  <model name="oil_barrel">
+    <static>true</static>
+    <link name="link">
+      <pose>0 0 0.45 0 0 0</pose>
+      <collision name="collision"><geometry><cylinder><radius>0.30</radius><length>0.9</length></cylinder></geometry></collision>
+      <visual name="visual">
+        <geometry><cylinder><radius>0.30</radius><length>0.9</length></cylinder></geometry>
+        <material><ambient>0.10 0.30 0.75 1</ambient><diffuse>0.10 0.30 0.75 1</diffuse></material>
+      </visual>
+    </link>
+  </model>
+</sdf>

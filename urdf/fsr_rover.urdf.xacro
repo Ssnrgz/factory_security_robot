@@ -1,0 +1,323 @@
+<?xml version="1.0"?>
+<!--
+  FSR rover: the patrol robot of this package, built from primitives only (no meshes).
+
+  Kinematics are what Nav2 is tuned for (config/nav2_ackermann_params.yaml):
+  wheelbase 0.3515 m, track 0.406 m, wheel radius 0.0625 m, steering limit 0.60 rad.
+  The chassis box is 0.436 x 0.35 x 0.118 m; the wheels sit flush with its sides.
+  base_footprint lies on the ground directly below base_link, so the robot rests on its
+  wheels at spawn instead of dropping onto them.
+-->
+<robot name="fsr_rover" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- ===== Dimensions ===== -->
+  <xacro:property name="wheel_r"      value="0.0625"/>
+  <xacro:property name="wheel_w"      value="0.056"/>
+  <xacro:property name="wheel_m"      value="0.6"/>
+  <xacro:property name="half_track"   value="0.203"/>
+  <xacro:property name="front_x"      value="0.17"/>
+  <xacro:property name="rear_x"       value="-0.1815"/>
+  <!-- wheel centre height in base_link; base_link is lifted so the wheels touch z = 0 -->
+  <xacro:property name="axle_z"       value="0.04"/>
+  <xacro:property name="base_z"       value="${wheel_r - axle_z}"/>
+  <!-- steering pivot above the wheel centre -->
+  <xacro:property name="kingpin_h"    value="0.06"/>
+  <xacro:property name="max_steer"    value="0.60"/>
+
+  <xacro:property name="body_l"       value="0.436"/>
+  <xacro:property name="body_w"       value="0.35"/>
+  <xacro:property name="body_h"       value="0.118"/>
+  <xacro:property name="body_x"       value="0.01"/>
+  <xacro:property name="body_m"       value="4.0"/>
+
+  <xacro:property name="lidar_z"      value="0.20"/>
+  <xacro:property name="camera_x"     value="0.22"/>
+  <xacro:property name="camera_z"     value="0.16"/>
+
+  <!-- ===== Materials ===== -->
+  <material name="fsr_body">   <color rgba="0.20 0.22 0.26 1.0"/></material>
+  <material name="fsr_deck">   <color rgba="0.93 0.62 0.10 1.0"/></material>
+  <material name="fsr_tyre">   <color rgba="0.08 0.08 0.09 1.0"/></material>
+  <material name="fsr_hub">    <color rgba="0.62 0.64 0.68 1.0"/></material>
+  <material name="fsr_sensor"> <color rgba="0.12 0.30 0.55 1.0"/></material>
+
+  <!-- ===== Inertia helpers (solid box / solid cylinder about its centre) ===== -->
+  <xacro:macro name="box_inertia" params="m x y z">
+    <inertia ixx="${m*(y*y+z*z)/12}" ixy="0" ixz="0"
+             iyy="${m*(x*x+z*z)/12}" iyz="0"
+             izz="${m*(x*x+y*y)/12}"/>
+  </xacro:macro>
+  <!-- cylinder whose axis is the link's y axis (a wheel) -->
+  <xacro:macro name="wheel_inertia" params="m r h">
+    <inertia ixx="${m*(3*r*r+h*h)/12}" ixy="0" ixz="0"
+             iyy="${m*r*r/2}" iyz="0"
+             izz="${m*(3*r*r+h*h)/12}"/>
+  </xacro:macro>
+
+  <!-- ===== Wheel: tyre cylinder plus a hub disc on the outer face ===== -->
+  <xacro:macro name="wheel" params="name side">
+    <link name="${name}">
+      <inertial>
+        <mass value="${wheel_m}"/>
+        <xacro:wheel_inertia m="${wheel_m}" r="${wheel_r}" h="${wheel_w}"/>
+      </inertial>
+      <visual>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_r}" length="${wheel_w}"/></geometry>
+        <material name="fsr_tyre"/>
+      </visual>
+      <visual>
+        <origin xyz="0 ${side*(wheel_w/2 + 0.001)} 0" rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_r*0.55}" length="0.004"/></geometry>
+        <material name="fsr_hub"/>
+      </visual>
+      <collision>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_r}" length="${wheel_w}"/></geometry>
+      </collision>
+    </link>
+    <gazebo reference="${name}">
+      <mu1>1.2</mu1>
+      <mu2>1.2</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- Rear wheel, driven, fixed axle -->
+  <xacro:macro name="rear_wheel" params="prefix side">
+    <xacro:wheel name="rear_${prefix}_wheel" side="${side}"/>
+    <joint name="rear_${prefix}_wheel_joint" type="continuous">
+      <origin xyz="${rear_x} ${side*half_track} ${axle_z}"/>
+      <parent link="base_link"/>
+      <child link="rear_${prefix}_wheel"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="100" velocity="20"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- Front wheel on a steering knuckle that turns about a vertical kingpin -->
+  <xacro:macro name="front_wheel" params="prefix side">
+    <link name="front_${prefix}_knuckle">
+      <inertial>
+        <mass value="0.3"/>
+        <!-- deliberately larger than the part's own inertia: the steering PID (18/0/1.5)
+             is tuned against it, and a lighter knuckle lets the heading wander -->
+        <inertia ixx="0.0004" ixy="0" ixz="0" iyy="0.0006" iyz="0" izz="0.0004"/>
+      </inertial>
+      <visual>
+        <geometry><cylinder radius="0.008" length="0.03"/></geometry>
+        <material name="fsr_hub"/>
+      </visual>
+    </link>
+    <joint name="front_${prefix}_steer_joint" type="revolute">
+      <origin xyz="${front_x} ${side*half_track} ${axle_z + kingpin_h}"/>
+      <parent link="base_link"/>
+      <child link="front_${prefix}_knuckle"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="-0.69" upper="0.69" effort="30" velocity="3"/>
+      <dynamics damping="1.2" friction="0.15"/>
+    </joint>
+
+    <xacro:wheel name="front_${prefix}_wheel" side="${side}"/>
+    <joint name="front_${prefix}_wheel_joint" type="continuous">
+      <origin xyz="0 0 ${-kingpin_h}"/>
+      <parent link="front_${prefix}_knuckle"/>
+      <child link="front_${prefix}_wheel"/>
+      <axis xyz="0 1 0"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- ===== Body ===== -->
+  <link name="base_footprint"/>
+  <joint name="base_footprint_joint" type="fixed">
+    <origin xyz="0 0 ${base_z}"/>
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+  </joint>
+
+  <link name="base_link">
+    <inertial>
+      <origin xyz="${body_x} 0 ${body_h/2}"/>
+      <mass value="${body_m}"/>
+      <xacro:box_inertia m="${body_m}" x="${body_l}" y="${body_w}" z="${body_h}"/>
+    </inertial>
+    <!-- chassis -->
+    <visual>
+      <origin xyz="${body_x} 0 ${body_h/2}"/>
+      <geometry><box size="${body_l} ${body_w} ${body_h}"/></geometry>
+      <material name="fsr_body"/>
+    </visual>
+    <!-- high-visibility top deck -->
+    <visual>
+      <origin xyz="${body_x - 0.02} 0 ${body_h + 0.004}"/>
+      <geometry><box size="${body_l - 0.08} ${body_w - 0.04} 0.008"/></geometry>
+      <material name="fsr_deck"/>
+    </visual>
+    <!-- front and rear bumpers, kept low so the camera never sees them -->
+    <visual>
+      <origin xyz="${body_x + body_l/2 + 0.01} 0 0.035"/>
+      <geometry><box size="0.02 ${body_w - 0.02} 0.03"/></geometry>
+      <material name="fsr_tyre"/>
+    </visual>
+    <visual>
+      <origin xyz="${body_x - body_l/2 - 0.01} 0 0.035"/>
+      <geometry><box size="0.02 ${body_w - 0.02} 0.03"/></geometry>
+      <material name="fsr_tyre"/>
+    </visual>
+    <!-- LiDAR mast -->
+    <visual>
+      <origin xyz="0 0 ${(body_h + lidar_z)/2}"/>
+      <geometry><cylinder radius="0.018" length="${lidar_z - body_h}"/></geometry>
+      <material name="fsr_hub"/>
+    </visual>
+    <collision>
+      <origin xyz="${body_x} 0 ${body_h/2}"/>
+      <geometry><box size="${body_l} ${body_w} ${body_h}"/></geometry>
+    </collision>
+  </link>
+
+  <xacro:rear_wheel  prefix="left"  side="1"/>
+  <xacro:rear_wheel  prefix="right" side="-1"/>
+  <xacro:front_wheel prefix="left"  side="1"/>
+  <xacro:front_wheel prefix="right" side="-1"/>
+
+  <!-- ===== Sensors ===== -->
+  <joint name="lidar_joint" type="fixed">
+    <origin xyz="0 0 ${lidar_z}"/>
+    <parent link="base_link"/>
+    <child link="lidar_link"/>
+  </joint>
+  <link name="lidar_link">
+    <inertial>
+      <origin xyz="0 0 0.035"/>
+      <mass value="0.4"/>
+      <inertia ixx="0.0005" ixy="0" ixz="0" iyy="0.0005" iyz="0" izz="0.0005"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0.035"/>
+      <geometry><cylinder radius="0.042" length="0.073"/></geometry>
+      <material name="fsr_sensor"/>
+    </visual>
+  </link>
+
+  <joint name="camera_joint" type="fixed">
+    <origin xyz="${camera_x} 0 ${camera_z}"/>
+    <parent link="base_link"/>
+    <child link="camera_link"/>
+  </joint>
+  <link name="camera_link">
+    <inertial>
+      <mass value="0.16"/>
+      <inertia ixx="0.0002" ixy="0" ixz="0" iyy="0.0002" iyz="0" izz="0.0002"/>
+    </inertial>
+    <visual>
+      <geometry><box size="0.035 0.16 0.032"/></geometry>
+      <material name="fsr_sensor"/>
+    </visual>
+    <!-- bracket from the deck to the camera -->
+    <visual>
+      <origin xyz="-0.01 0 ${-(camera_z - body_h)/2}"/>
+      <geometry><box size="0.015 0.04 ${camera_z - body_h}"/></geometry>
+      <material name="fsr_hub"/>
+    </visual>
+  </link>
+
+  <!-- ===== Gazebo 11 Ackermann drive ===== -->
+  <gazebo>
+    <plugin name="ackermann_drive" filename="libgazebo_ros_ackermann_drive.so">
+      <ros>
+        <remapping>cmd_vel:=cmd_vel</remapping>
+        <remapping>odom:=odom</remapping>
+      </ros>
+      <update_rate>50.0</update_rate>
+      <front_left_joint>front_left_wheel_joint</front_left_joint>
+      <front_right_joint>front_right_wheel_joint</front_right_joint>
+      <rear_left_joint>rear_left_wheel_joint</rear_left_joint>
+      <rear_right_joint>rear_right_wheel_joint</rear_right_joint>
+      <left_steering_joint>front_left_steer_joint</left_steering_joint>
+      <right_steering_joint>front_right_steer_joint</right_steering_joint>
+      <max_steer>${max_steer}</max_steer>
+      <max_steering_angle>7.85</max_steering_angle>
+      <max_speed>3.5</max_speed>
+      <left_steering_pid_gain>18 0 1.5</left_steering_pid_gain>
+      <left_steering_i_range>0 0</left_steering_i_range>
+      <right_steering_pid_gain>18 0 1.5</right_steering_pid_gain>
+      <right_steering_i_range>0 0</right_steering_i_range>
+      <!-- The plugin runs this PID at update_rate (50 Hz) on the rear-right wheel speed
+           [rad/s] and applies the output as wheel torque. The loop is stable only while
+           P * dt is well below the inertia seen at the wheel (~0.03 kg m^2): P = 150
+           oscillated, and the oscillation pushed the robot forward at 0.1-0.16 m/s
+           with no cmd_vel at all. P = 1 still gives the 0.3 N m needed for 1 m/s^2. -->
+      <linear_velocity_pid_gain>1.0 0 0</linear_velocity_pid_gain>
+      <linear_velocity_i_range>0 0</linear_velocity_i_range>
+      <publish_odom>true</publish_odom>
+      <publish_odom_tf>true</publish_odom_tf>
+      <publish_wheel_tf>true</publish_wheel_tf>
+      <odometry_frame>odom</odometry_frame>
+      <robot_base_frame>base_footprint</robot_base_frame>
+    </plugin>
+  </gazebo>
+
+  <!-- 360-degree 2D LiDAR -->
+  <gazebo reference="lidar_link">
+    <sensor name="lidar_sensor" type="ray">
+      <always_on>true</always_on>
+      <visualize>false</visualize>
+      <update_rate>15.0</update_rate>
+      <ray>
+        <scan>
+          <horizontal>
+            <samples>720</samples>
+            <resolution>1</resolution>
+            <min_angle>-3.14159</min_angle>
+            <max_angle>3.14159</max_angle>
+          </horizontal>
+        </scan>
+        <range>
+          <min>0.20</min>
+          <max>20.0</max>
+          <resolution>0.01</resolution>
+        </range>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.01</stddev>
+        </noise>
+      </ray>
+      <plugin name="lidar_controller" filename="libgazebo_ros_ray_sensor.so">
+        <ros>
+          <remapping>~/out:=scan</remapping>
+        </ros>
+        <output_type>sensor_msgs/LaserScan</output_type>
+        <frame_name>lidar_link</frame_name>
+      </plugin>
+    </sensor>
+  </gazebo>
+
+  <!-- Forward RGB camera -->
+  <gazebo reference="camera_link">
+    <sensor name="front_camera" type="camera">
+      <always_on>true</always_on>
+      <update_rate>20.0</update_rate>
+      <camera>
+        <horizontal_fov>1.3962634</horizontal_fov>
+        <image>
+          <width>640</width>
+          <height>480</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip>
+          <near>0.08</near>
+          <far>35.0</far>
+        </clip>
+      </camera>
+      <plugin name="camera_controller" filename="libgazebo_ros_camera.so">
+        <ros>
+          <remapping>~/image_raw:=camera/image_raw</remapping>
+          <remapping>~/camera_info:=camera/camera_info</remapping>
+        </ros>
+        <frame_name>camera_link</frame_name>
+      </plugin>
+    </sensor>
+  </gazebo>
+
+</robot>

@@ -1,0 +1,53 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Enabled: true
+      Name: Grid
+    - Class: rviz_default_plugins/RobotModel
+      Enabled: true
+      Name: RobotModel
+      Description Topic:
+        Value: /robot_description
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Name: TF
+    - Class: rviz_default_plugins/Map
+      Enabled: true
+      Name: Map
+      Topic:
+        Value: /map
+    - Class: rviz_default_plugins/LaserScan
+      Enabled: true
+      Name: LaserScan
+      Size (m): 0.05
+      Topic:
+        Value: /scan
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Patrol Waypoints (44)
+      Topic:
+        Value: /patrol/waypoint_markers
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Dynamic Obstacles
+      Topic:
+        Value: /dynamic_obstacles/markers
+    - Class: rviz_default_plugins/Image
+      Enabled: true
+      Name: Obstacle Detection Camera
+      Topic:
+        Value: /dynamic_obstacles/debug_image
+  Global Options:
+    Fixed Frame: map
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 28.0
+      Pitch: 1.1
+      Yaw: 1.57

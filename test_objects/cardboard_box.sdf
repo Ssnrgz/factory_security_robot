@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- Test object for the anomaly patrol: not part of the reference map. -->
+<sdf version="1.6">
+  <model name="cardboard_box">
+    <static>true</static>
+    <link name="link">
+      <pose>0 0 0.35 0 0 0</pose>
+      <collision name="collision"><geometry><box><size>0.6 0.6 0.7</size></box></geometry></collision>
+      <visual name="visual">
+        <geometry><box><size>0.6 0.6 0.7</size></box></geometry>
+        <material><ambient>0.80 0.55 0.25 1</ambient><diffuse>0.80 0.55 0.25 1</diffuse></material>
+      </visual>
+    </link>
+  </model>
+</sdf>

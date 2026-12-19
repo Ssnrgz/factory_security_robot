@@ -1,0 +1,50 @@
+dynamic_obstacle_detector:
+  ros__parameters:
+    scan_topic: "/scan"
+    image_topic: "/front_camera/image_raw"
+    min_range: 0.30
+    max_range: 12.0
+    cluster_tolerance: 0.35
+    min_cluster_points: 5
+    max_cluster_diameter: 2.0
+    max_assoc_distance: 0.85
+    dynamic_speed_thresh: 0.22
+    alert_distance: 4.5
+    camera_hfov_rad: 1.3962634
+    fusion_angle_tol_rad: 0.22
+    min_motion_area_px: 450.0
+
+    # Ego-motion compensation: speeds are measured in fixed_frame over speed_window_sec,
+    # and camera (MOG2) motion only counts while the robot itself is (almost) still.
+    fixed_frame: "odom"
+    speed_window_sec: 0.5
+    ego_still_speed: 0.05
+    ego_still_yaw_rate: 0.05
+
+    # Anomaly capture during patrol. A LiDAR cluster is an anomaly when most of its points
+    # lie farther than unmapped_min_dist + unmapped_dist_per_m * range from anything on the
+    # reference map; it is "moving" when it is off the map and its LiDAR speed is above
+    # dynamic_speed_thresh.
+    # It must be seen in anomaly_confirm_scans scans, is remembered by its map position and
+    # photographed once (again only when the robot gets rephoto_closer_ratio closer).
+    # Photos + anomalies.jsonl go to ~/<snapshot_dir>/<YYYYmmdd_HHMMSS>/.
+    enable_anomaly_capture: true
+    camera_info_topic: "/front_camera/camera_info"
+    map_topic: "/map"
+    map_frame: "map"
+    base_frame: "base_footprint"
+    map_occupied_thresh: 50
+    unmapped_min_dist: 0.30        # tolerated localisation error [m] ...
+    unmapped_dist_per_m: 0.04      # ... plus this much per metre of range (heading error)
+    unmapped_min_fraction: 0.6
+    # Objects are only judged within this range. Farther away a 0.5 m localisation slip
+    # made shelf posts look new; every spot on the route is seen from closer anyway.
+    capture_max_distance: 4.5
+    anomaly_confirm_scans: 3
+    anomaly_merge_radius: 0.8
+    rephoto_closer_ratio: 0.6
+    rephoto_after_sec: 0.0         # > 0: photograph known anomalies again after this long
+    moving_photo_cooldown_sec: 5.0
+    max_image_age_sec: 0.3
+    object_height: 1.0             # assumed height for the box drawn on the photo [m]
+    snapshot_dir: "factory_security_snapshots"

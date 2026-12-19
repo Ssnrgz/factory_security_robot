@@ -1,0 +1,161 @@
+<?xml version="1.0"?>
+<sdf version="1.6">
+  <world name="factory_warehouse">
+    <!-- Inline Sun Light (no external model:// download needed) -->
+    <light name="sun" type="directional">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 15 0 0 0</pose>
+      <diffuse>0.85 0.85 0.85 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.4 0.2 -0.9</direction>
+    </light>
+
+    <!-- Inline Ground Plane (instant startup, no external model:// download) -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+          <surface>
+            <friction>
+              <ode>
+                <mu>100</mu>
+                <mu2>50</mu2>
+              </ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <cast_shadows>false</cast_shadows>
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.32 0.34 0.38 1</ambient>
+            <diffuse>0.38 0.40 0.44 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <physics type="ode">
+      <max_step_size>0.002</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>500</real_time_update_rate>
+    </physics>
+
+    <!-- Factory Perimeter Walls (32m x 22m floor: x in [-16, 16], y in [-11, 11]) -->
+    <model name="wall_north">
+      <static>true</static>
+      <pose>0 11.0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>32.0 0.3 3.0</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>32.0 0.3 3.0</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_south">
+      <static>true</static>
+      <pose>0 -11.0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>32.0 0.3 3.0</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>32.0 0.3 3.0</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_east">
+      <static>true</static>
+      <pose>16.0 0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.3 22.0 3.0</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.3 22.0 3.0</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_west">
+      <static>true</static>
+      <pose>-16.0 0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.3 22.0 3.0</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.3 22.0 3.0</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- 4 Industrial Rack Rows creating wide Ackermann-friendly patrol corridors -->
+    <model name="rack_row_1">
+      <static>true</static>
+      <pose>-8.0 4.5 1.1 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>10.0 1.4 2.2</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>10.0 1.4 2.2</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="rack_row_2">
+      <static>true</static>
+      <pose>6.0 4.5 1.1 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>10.0 1.4 2.2</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>10.0 1.4 2.2</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="rack_row_3">
+      <static>true</static>
+      <pose>-8.0 -4.5 1.1 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>10.0 1.4 2.2</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>10.0 1.4 2.2</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="rack_row_4">
+      <static>true</static>
+      <pose>6.0 -4.5 1.1 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>10.0 1.4 2.2</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>10.0 1.4 2.2</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- Central Inspection Station -->
+    <model name="central_station">
+      <static>true</static>
+      <pose>-1.0 0.0 0.75 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>1.8 1.8 1.5</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.8 1.8 1.5</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- Dynamic Obstacle (Movable Factory Cart / Worker Cylinder with Collision for LiDAR) -->
+    <model name="factory_obstacle_1">
+      <static>false</static>
+      <pose>2.0 -1.5 0.85 0 0 0</pose>
+      <link name="body">
+        <inertial>
+          <mass>40.0</mass>
+          <inertia><ixx>5.0</ixx><iyy>5.0</iyy><izz>2.0</izz></inertia>
+        </inertial>
+        <collision name="collision">
+          <geometry><cylinder><radius>0.32</radius><length>1.70</length></cylinder></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><cylinder><radius>0.32</radius><length>1.70</length></cylinder></geometry>
+          <material>
+            <ambient>0.9 0.45 0.1 1</ambient>
+            <diffuse>0.9 0.45 0.1 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>
