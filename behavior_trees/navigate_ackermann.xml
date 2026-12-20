@@ -1,0 +1,42 @@
+<!--
+  NavigateToPose for the Ackermann patrol rover.
+
+  Replans at 1 Hz with the Hybrid-A* planner and follows the path with RPP. Recoveries suit
+  a car-like robot: it cannot turn on the spot, so there is no Spin (in the patrol logs Spin
+  always timed out and only pushed the rover towards obstacles). On failure the rover clears
+  both costmaps, then waits for a passing obstacle, then backs off a short distance slowly,
+  in turn, before planning again.
+-->
+<root main_tree_to_execute="PatrolLeg">
+  <BehaviorTree ID="PatrolLeg">
+    <RecoveryNode number_of_retries="8" name="PatrolLegWithRecoveries">
+      <PipelineSequence name="PlanAndDrive">
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="Plan">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+            <ClearEntireCostmap name="PlanFailedClearGlobal"
+                                service_name="global_costmap/clear_entirely_global_costmap"/>
+          </RecoveryNode>
+        </RateController>
+        <RecoveryNode number_of_retries="1" name="Drive">
+          <FollowPath path="{path}" controller_id="FollowPath"/>
+          <ClearEntireCostmap name="DriveFailedClearLocal"
+                              service_name="local_costmap/clear_entirely_local_costmap"/>
+        </RecoveryNode>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoverUnlessGoalChanged">
+        <GoalUpdated/>
+        <RoundRobin name="AckermannRecoveries">
+          <Sequence name="ClearCostmaps">
+            <ClearEntireCostmap name="RecoveryClearLocal"
+                                service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearEntireCostmap name="RecoveryClearGlobal"
+                                service_name="global_costmap/clear_entirely_global_costmap"/>
+          </Sequence>
+          <Wait wait_duration="2"/>
+          <BackUp backup_dist="0.25" backup_speed="0.1"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

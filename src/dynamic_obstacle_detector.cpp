@@ -94,6 +94,12 @@ Point2D transform_point(const geometry_msgs::msg::TransformStamped & tf, const P
   tf2::doTransform(in, out, tf);
   return {out.point.x, out.point.y};
 }
+
+fsr::Pose2D to_pose(const geometry_msgs::msg::TransformStamped & tf)
+{
+  return {tf.transform.translation.x, tf.transform.translation.y,
+    tf2::getYaw(tf.transform.rotation)};
+}
 }  // namespace
 
 class DynamicObstacleDetector : public rclcpp::Node
@@ -138,6 +144,12 @@ public:
     capture_max_distance_ = this->declare_parameter<double>("capture_max_distance", 4.5);
     max_image_age_sec_ = this->declare_parameter<double>("max_image_age_sec", 0.3);
     object_height_ = this->declare_parameter<double>("object_height", 1.0);
+    // Scan-to-map pose correction before the map comparison (see fsr::ScanMatcher)
+    fsr::ScanMatcher::Params mp;
+    mp.max_shift = this->declare_parameter<double>("match_max_shift", mp.max_shift);
+    mp.max_rot = this->declare_parameter<double>("match_max_rot", mp.max_rot);
+    matcher_ = fsr::ScanMatcher(mp);
+    match_min_inliers_ = this->declare_parameter<double>("match_min_inlier_fraction", 0.6);
     fsr::AnomalyRegistry::Params rp;
     rp.merge_radius = this->declare_parameter<double>("anomaly_merge_radius", rp.merge_radius);
     rp.confirm_hits = static_cast<int>(
@@ -223,8 +235,11 @@ private:
   }
 
   /// Photograph anomaly `c` (already registered) with the latest camera frame.
+  /// `object_map` is the corrected map position that is logged; `object_tf_map` the same
+  /// object in the TF map frame, which places the box on the camera image.
   bool capture(
-    const ObstacleCluster & c, const Point2D & object_map, const rclcpp::Time & scan_stamp)
+    const ObstacleCluster & c, const Point2D & object_map, const Point2D & object_tf_map,
+    const fsr::Pose2D & correction, const rclcpp::Time & scan_stamp)
   {
     cv::Mat frame;
     rclcpp::Time frame_stamp;
@@ -254,12 +269,13 @@ private:
     r.distance = c.distance;
     r.bearing_deg = c.bearing_rad * 180.0 / M_PI;
     try {
-      const auto robot = tf_buffer_->lookupTransform(map_frame_, base_frame_, scan_stamp);
-      r.robot_map = {robot.transform.translation.x, robot.transform.translation.y};
-      r.robot_yaw = tf2::getYaw(robot.transform.rotation);
+      const auto robot = fsr::compose(
+        correction, to_pose(tf_buffer_->lookupTransform(map_frame_, base_frame_, scan_stamp)));
+      r.robot_map = {robot.x, robot.y};
+      r.robot_yaw = robot.yaw;
     } catch (const tf2::TransformException &) {
     }
-    r.box = object_box(object_map, c.radius, frame_id, frame_stamp, k);
+    r.box = object_box(object_tf_map, c.radius, frame_id, frame_stamp, k);
     r.photo_index = known ? known->photos + 1 : 1;
     std::ostringstream name;
     name << "anomaly_" << std::setw(3) << std::setfill('0') << r.anomaly_id << '_'
@@ -540,11 +556,31 @@ private:
       }
     }
 
+    // Fit the whole scan to the map around the TF pose. If even the best fit leaves too
+    // few points on the map, the robot is not where localisation says: judge nothing.
+    std::optional<fsr::Pose2D> sensor_pose;   // corrected sensor pose in the map
+    fsr::Pose2D correction;                    // corrected map <- TF map
+    if (sensor_in_map) {
+      const fsr::Pose2D tf_pose = to_pose(*sensor_in_map);
+      const auto fit = matcher_.match(*field, pts, tf_pose);
+      if (fit.inlier_fraction >= match_min_inliers_) {
+        sensor_pose = fit.pose;
+        correction = fsr::compose(fit.pose, fsr::inverse(tf_pose));
+      } else {
+        RCLCPP_WARN_THROTTLE(
+          this->get_logger(), *this->get_clock(), 5000,
+          "Tarama haritaya oturmuyor (%%%.0f nokta, eşik %%%.0f): konum güvenilmez, "
+          "anomali değerlendirmesi atlanıyor.",
+          100.0 * fit.inlier_fraction, 100.0 * match_min_inliers_);
+      }
+    }
+
     bool security_alert = false;
     std::size_t dynamic_count = 0;
     std::size_t unmapped_count = 0;
     ObstacleCluster * to_photograph = nullptr;
     Point2D to_photograph_map;
+    Point2D to_photograph_tf_map;
 
     for (std::size_t k = 0; k < current_clusters.size(); ++k) {
       auto & c = current_clusters[k];
@@ -569,14 +605,13 @@ private:
 
       // 6. Map comparison: most of the cluster's points must lie away from anything on the
       //    reference map (tolerates the localisation error of AMCL).
-      if (sensor_in_map && c.distance <= capture_max_distance_) {
+      if (sensor_pose && c.distance <= capture_max_distance_) {
         std::vector<Point2D> in_map;
         in_map.reserve(c.points.size());
         for (const auto & p : c.points) {
-          in_map.push_back(transform_point(*sensor_in_map, p));
+          in_map.push_back(fsr::apply(*sensor_pose, p));
         }
-        const Point2D sensor{sensor_in_map->transform.translation.x,
-          sensor_in_map->transform.translation.y};
+        const Point2D sensor{sensor_pose->x, sensor_pose->y};
         c.is_unmapped = field->unmapped_fraction(
           in_map, sensor, unmapped_min_dist_, unmapped_dist_per_m_) >= unmapped_min_fraction_;
 
@@ -586,7 +621,7 @@ private:
         //    learns the background, and the visible face of a shelf shifts its centroid).
         if (c.is_unmapped) {
           ++unmapped_count;
-          const Point2D centre = transform_point(*sensor_in_map, {c.cx, c.cy});
+          const Point2D centre = fsr::apply(*sensor_pose, {c.cx, c.cy});
           const bool lidar_moving = c.speed_mps >= dynamic_speed_thresh_;
           const auto kind = lidar_moving ? fsr::AnomalyKind::kMoving : fsr::AnomalyKind::kUnmapped;
           if (const auto id = registry_.observe(kind, centre, c.distance, now_stamp.seconds())) {
@@ -596,6 +631,7 @@ private:
             {
               to_photograph = &c;
               to_photograph_map = centre;
+              to_photograph_tf_map = transform_point(*sensor_in_map, {c.cx, c.cy});
             }
           }
         }
@@ -611,7 +647,7 @@ private:
 
     // At most one photo per scan: the closest anomaly in view that still wants one
     if (to_photograph != nullptr) {
-      capture(*to_photograph, to_photograph_map, now_stamp);
+      capture(*to_photograph, to_photograph_map, to_photograph_tf_map, correction, now_stamp);
     }
     if (sensor_in_map &&
       (this->now() - last_marker_pub_).seconds() >= 1.0)
@@ -721,6 +757,8 @@ private:
   double object_height_;
   std::string session_dir_;
   fsr::AnomalyRegistry registry_;
+  fsr::ScanMatcher matcher_;
+  double match_min_inliers_;
   rclcpp::Time last_marker_pub_{0, 0, RCL_ROS_TIME};
 
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;

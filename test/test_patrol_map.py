@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 
 PKG = Path(__file__).resolve().parent.parent
-FOOTPRINT_HALF_WIDTH = 0.28   # config/nav2_ackermann_params.yaml footprint
+FOOTPRINT_HALF_WIDTH = 0.25   # config/nav2_ackermann_params.yaml footprint
 MIN_CLEARANCE = 0.45          # half width + margin, at every waypoint
 
 

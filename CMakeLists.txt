@@ -5,6 +5,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# The detector fits every scan to the map (15 Hz); unoptimised that takes ~30 ms.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
@@ -84,6 +89,7 @@ install(TARGETS
 )
 
 install(DIRECTORY
+  behavior_trees
   config
   launch
   maps
@@ -106,6 +112,8 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_world_assets test/test_world_assets.py)
   # The committed reference map must fit the patrol world and the route.
   ament_add_pytest_test(test_patrol_map test/test_patrol_map.py)
+  # The patrol launch flags a tf2 with the waitForTransform deadlock.
+  ament_add_pytest_test(test_launch_tf2_check test/test_launch_tf2_check.py)
 endif()
 
 ament_package()

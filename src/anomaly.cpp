@@ -73,6 +73,16 @@ std::optional<double> MapDistanceField::distance(const Point2D & p) const
   return static_cast<double>(dist_.at<float>(gy, gx));
 }
 
+double MapDistanceField::distance_or(const Point2D & p, double fallback) const
+{
+  const int gx = static_cast<int>(std::floor((p.x - origin_x_) / resolution_));
+  const int gy = static_cast<int>(std::floor((p.y - origin_y_) / resolution_));
+  if (gx < 0 || gy < 0 || gx >= dist_.cols || gy >= dist_.rows || unknown_.at<uint8_t>(gy, gx)) {
+    return fallback;
+  }
+  return static_cast<double>(dist_.at<float>(gy, gx));
+}
+
 double MapDistanceField::unmapped_fraction(
   const std::vector<Point2D> & points, double min_dist) const
 {
@@ -126,9 +136,130 @@ Anomaly & AnomalyRegistry::add(AnomalyKind kind, const Point2D & p, double t)
   return anomalies_.back();
 }
 
+Point2D apply(const Pose2D & pose, const Point2D & p)
+{
+  const double c = std::cos(pose.yaw);
+  const double s = std::sin(pose.yaw);
+  return {pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y};
+}
+
+Pose2D compose(const Pose2D & a, const Pose2D & b)
+{
+  const Point2D t = apply(a, {b.x, b.y});
+  return {t.x, t.y, std::remainder(a.yaw + b.yaw, 2.0 * M_PI)};
+}
+
+Pose2D inverse(const Pose2D & a)
+{
+  const double c = std::cos(a.yaw);
+  const double s = std::sin(a.yaw);
+  return {-(c * a.x + s * a.y), s * a.x - c * a.y, -a.yaw};
+}
+
+double ScanMatcher::cost(
+  const MapDistanceField & map, const std::vector<Point2D> & pts, const Pose2D & pose,
+  const Pose2D & guess) const
+{
+  double sum = 0.0;
+  for (const auto & p : pts) {
+    const double d = std::min(map.distance_or(apply(pose, p), p_.truncate), p_.truncate);
+    sum += d * d;
+  }
+  const double dx = pose.x - guess.x;
+  const double dy = pose.y - guess.y;
+  const double dth = std::remainder(pose.yaw - guess.yaw, 2.0 * M_PI);
+  return sum / static_cast<double>(pts.size()) +
+         p_.shift_weight * (dx * dx + dy * dy) + p_.rot_weight * dth * dth;
+}
+
+double ScanMatcher::inliers(
+  const MapDistanceField & map, const std::vector<Point2D> & pts, const Pose2D & pose) const
+{
+  if (pts.empty()) {
+    return 0.0;
+  }
+  std::size_t n = 0;
+  for (const auto & p : pts) {
+    if (map.distance_or(apply(pose, p), p_.truncate) <= p_.inlier_dist) {
+      ++n;
+    }
+  }
+  return static_cast<double>(n) / static_cast<double>(pts.size());
+}
+
+ScanMatcher::Result ScanMatcher::match(
+  const MapDistanceField & map, const std::vector<Point2D> & scan, const Pose2D & guess) const
+{
+  Result r;
+  r.pose = guess;
+  if (!map.valid() || scan.empty()) {
+    return r;
+  }
+  std::vector<Point2D> pts;
+  const std::size_t stride = std::max<std::size_t>(1, scan.size() / std::max<std::size_t>(1, p_.max_points));
+  for (std::size_t i = 0; i < scan.size(); i += stride) {
+    pts.push_back(scan[i]);
+  }
+  r.initial_inlier_fraction = inliers(map, pts, guess);
+
+  // Grid search in a window around `centre`; rotating the points once per heading keeps
+  // the inner loops to a translation and a lookup.
+  auto search = [&](const Pose2D & centre, double half, double step, double rhalf, double rstep) {
+      Pose2D best = centre;
+      double best_cost = cost(map, pts, centre, guess);
+      const int n = static_cast<int>(std::lround(half / step));
+      const int nr = static_cast<int>(std::lround(rhalf / rstep));
+      std::vector<Point2D> rotated(pts.size());
+      for (int k = -nr; k <= nr; ++k) {
+        const double yaw = centre.yaw + k * rstep;
+        const double c = std::cos(yaw);
+        const double s = std::sin(yaw);
+        for (std::size_t i = 0; i < pts.size(); ++i) {
+          rotated[i] = {c * pts[i].x - s * pts[i].y, s * pts[i].x + c * pts[i].y};
+        }
+        const double dth = std::remainder(yaw - guess.yaw, 2.0 * M_PI);
+        for (int ix = -n; ix <= n; ++ix) {
+          for (int iy = -n; iy <= n; ++iy) {
+            const double x = centre.x + ix * step;
+            const double y = centre.y + iy * step;
+            const double dx = x - guess.x;
+            const double dy = y - guess.y;
+            double sum = 0.0;
+            for (const auto & q : rotated) {
+              const double d = std::min(map.distance_or({x + q.x, y + q.y}, p_.truncate), p_.truncate);
+              sum += d * d;
+            }
+            const double total = sum / static_cast<double>(pts.size()) +
+              p_.shift_weight * (dx * dx + dy * dy) + p_.rot_weight * dth * dth;
+            if (total < best_cost) {
+              best_cost = total;
+              best = {x, y, yaw};
+            }
+          }
+        }
+      }
+      return best;
+    };
+
+  const Pose2D coarse = search(guess, p_.max_shift, p_.coarse_step, p_.max_rot, p_.coarse_rot_step);
+  r.pose = search(coarse, p_.coarse_step, p_.fine_step, p_.coarse_rot_step, p_.fine_rot_step);
+  r.inlier_fraction = inliers(map, pts, r.pose);
+  return r;
+}
+
 std::optional<int> AnomalyRegistry::observe(
   AnomalyKind kind, const Point2D & p, double /*distance*/, double t)
 {
+  // 0. "Moving" right on a known standing object: that object, seen from a new angle.
+  if (kind == AnomalyKind::kMoving) {
+    for (const auto & a : anomalies_) {
+      if (a.kind == AnomalyKind::kUnmapped && dist(a.position, p) <= p_.merge_radius) {
+        kind = AnomalyKind::kUnmapped;
+        break;
+      }
+    }
+  }
+
   // 1. Already known? Moving objects are followed only while they are being seen.
   Anomaly * best = nullptr;
   double best_d = std::numeric_limits<double>::infinity();

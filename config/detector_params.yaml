@@ -39,6 +39,12 @@ dynamic_obstacle_detector:
     unmapped_min_fraction: 0.6
     # Objects are only judged within this range. Farther away a 0.5 m localisation slip
     # made shelf posts look new; every spot on the route is seen from closer anyway.
+    # Before the comparison the scan is fitted to the map within +-match_max_shift m and
+    # +-match_max_rot rad of the AMCL pose; below match_min_inlier_fraction of the scan on
+    # the map after the fit, the pose is not trusted and no anomaly is judged.
+    match_max_shift: 0.4
+    match_max_rot: 0.08
+    match_min_inlier_fraction: 0.6
     capture_max_distance: 4.5
     anomaly_confirm_scans: 3
     anomaly_merge_radius: 0.8

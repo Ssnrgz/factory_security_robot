@@ -235,6 +235,174 @@ TEST(AnomalyRegistry, MovingObjectIsFollowedAndPhotosAreRateLimited)
   EXPECT_TRUE(reg.wants_photo(*b, 3.0, 5.2));
 }
 
+TEST(AnomalyRegistry, MovingSightingOnAKnownBoxCountsForTheBox)
+{
+  AnomalyRegistry reg(params());
+  std::optional<int> box;
+  for (int i = 0; i < 3; ++i) {
+    box = reg.observe(AnomalyKind::kUnmapped, {2.0, 1.0}, 3.0, 0.1 * i);
+  }
+  ASSERT_TRUE(box);
+  // Driving past, the box's visible face shifts its centroid: a few "moving" scans.
+  for (int i = 0; i < 5; ++i) {
+    const auto id = reg.observe(AnomalyKind::kMoving, {2.3, 1.1}, 3.0, 1.0 + 0.1 * i);
+    ASSERT_TRUE(id);
+    EXPECT_EQ(*id, *box);
+  }
+  EXPECT_EQ(reg.anomalies().size(), 1u) << "no second anomaly for the same box";
+  // Something moving 2 m away is still a moving anomaly.
+  std::optional<int> walker;
+  for (int i = 0; i < 3; ++i) {
+    walker = reg.observe(AnomalyKind::kMoving, {4.0 + 0.1 * i, 1.0}, 3.0, 2.0 + 0.1 * i);
+  }
+  ASSERT_TRUE(walker);
+  EXPECT_EQ(reg.find(*walker)->kind, AnomalyKind::kMoving);
+}
+
+// --- scan matching --------------------------------------------------------------------------------
+
+namespace
+{
+// 12 m x 8 m room at 0.05 m, origin (0, 0): outer walls, two rows of 10 cm shelf posts
+// every 1 m (y = 2 and y = 6), and a short partition at x = 9 m, y = 3..5.
+MapDistanceField warehouse_map()
+{
+  const double res = 0.05;
+  const int w = 240, h = 160;
+  std::vector<int8_t> data(w * h, 0);
+  auto fill = [&](double x0, double y0, double x1, double y1) {
+      for (int gy = static_cast<int>(y0 / res); gy < static_cast<int>(std::ceil(y1 / res)); ++gy) {
+        for (int gx = static_cast<int>(x0 / res); gx < static_cast<int>(std::ceil(x1 / res)); ++gx) {
+          if (gx >= 0 && gy >= 0 && gx < w && gy < h) {
+            data[gy * w + gx] = 100;
+          }
+        }
+      }
+    };
+  fill(0.0, 0.0, 12.0, 0.1);
+  fill(0.0, 7.9, 12.0, 8.0);
+  fill(0.0, 0.0, 0.1, 8.0);
+  fill(11.9, 0.0, 12.0, 8.0);
+  for (double x = 1.0; x < 11.0; x += 1.0) {
+    fill(x, 2.0, x + 0.1, 2.1);
+    fill(x, 6.0, x + 0.1, 6.1);
+  }
+  fill(9.0, 3.0, 9.1, 5.0);
+  return MapDistanceField(data, w, h, res, 0.0, 0.0, 50);
+}
+
+// Simulated 360-degree scan (sensor frame) from `pose`, by ray marching the distance field.
+std::vector<Point2D> simulate_scan(const MapDistanceField & map, const fsr::Pose2D & pose, int beams = 720)
+{
+  std::vector<Point2D> pts;
+  for (int i = 0; i < beams; ++i) {
+    const double a = -M_PI + 2.0 * M_PI * i / beams;
+    double r = 0.2;
+    while (r < 12.0) {
+      const Point2D p = fsr::apply(pose, {r * std::cos(a), r * std::sin(a)});
+      const auto d = map.distance(p);
+      if (!d) {
+        break;
+      }
+      if (*d < 0.03) {
+        pts.push_back({r * std::cos(a), r * std::sin(a)});
+        break;
+      }
+      r += std::max(0.01, *d * 0.8);
+    }
+  }
+  return pts;
+}
+}  // namespace
+
+TEST(Pose2D, ComposeAndInverse)
+{
+  const fsr::Pose2D a{1.0, 2.0, 0.5};
+  const fsr::Pose2D b{0.3, -0.2, -0.2};
+  const auto ab = fsr::compose(a, b);
+  const auto p = fsr::apply(ab, {1.0, 0.0});
+  const auto q = fsr::apply(a, fsr::apply(b, {1.0, 0.0}));
+  EXPECT_NEAR(p.x, q.x, 1e-9);
+  EXPECT_NEAR(p.y, q.y, 1e-9);
+  const auto id = fsr::compose(a, fsr::inverse(a));
+  EXPECT_NEAR(id.x, 0.0, 1e-9);
+  EXPECT_NEAR(id.y, 0.0, 1e-9);
+  EXPECT_NEAR(id.yaw, 0.0, 1e-9);
+}
+
+TEST(ScanMatcher, RecoversAmclErrorSoShelfPostsStayMapped)
+{
+  const auto map = warehouse_map();
+  const fsr::Pose2D truth{4.3, 4.1, 0.3};
+  const auto scan = simulate_scan(map, truth);
+  ASSERT_GT(scan.size(), 500u);
+
+  // Localisation is 0.25 m and 3 degrees off: posts 4 m away land ~0.4 m from the map.
+  const fsr::Pose2D amcl{truth.x + 0.18, truth.y - 0.17, truth.yaw + 0.05};
+  const fsr::ScanMatcher matcher;
+  const auto fit = matcher.match(map, scan, amcl);
+  EXPECT_NEAR(fit.pose.x, truth.x, 0.04);
+  EXPECT_NEAR(fit.pose.y, truth.y, 0.04);
+  EXPECT_NEAR(fit.pose.yaw, truth.yaw, 0.01);
+  EXPECT_LT(fit.initial_inlier_fraction, 0.6);
+  EXPECT_GT(fit.inlier_fraction, 0.9);
+
+  // With the corrected pose no post is "unmapped"; with the AMCL pose some are.
+  std::vector<Point2D> far_posts_amcl, far_posts_fit;
+  for (const auto & p : scan) {
+    if (std::hypot(p.x, p.y) > 3.0 && std::hypot(p.x, p.y) < 4.5) {
+      far_posts_amcl.push_back(fsr::apply(amcl, p));
+      far_posts_fit.push_back(fsr::apply(fit.pose, p));
+    }
+  }
+  ASSERT_FALSE(far_posts_fit.empty());
+  EXPECT_GT(map.unmapped_fraction(far_posts_amcl, 0.2), 0.3);
+  EXPECT_LT(map.unmapped_fraction(far_posts_fit, 0.2), 0.02);
+}
+
+TEST(ScanMatcher, NewObjectDoesNotPullTheFitAndStaysUnmapped)
+{
+  const auto map = warehouse_map();
+  const fsr::Pose2D truth{6.0, 4.0, 0.0};
+  auto scan = simulate_scan(map, truth);
+  // A 0.5 m box 1.5 m ahead (not on the map) hides part of the scene.
+  std::vector<Point2D> box;
+  for (double y = -0.25; y <= 0.25; y += 0.02) {
+    box.push_back({1.5, y});
+  }
+  scan.insert(scan.end(), box.begin(), box.end());
+
+  const fsr::ScanMatcher matcher;
+  const auto fit = matcher.match(map, scan, {truth.x - 0.1, truth.y + 0.1, -0.02});
+  EXPECT_NEAR(fit.pose.x, truth.x, 0.04);
+  EXPECT_NEAR(fit.pose.y, truth.y, 0.04);
+  std::vector<Point2D> box_map;
+  for (const auto & p : box) {
+    box_map.push_back(fsr::apply(fit.pose, p));
+  }
+  EXPECT_GT(map.unmapped_fraction(box_map, 0.3), 0.9);
+}
+
+TEST(ScanMatcher, KeepsTheGuessWhenItIsRight)
+{
+  const auto map = warehouse_map();
+  const fsr::Pose2D truth{3.5, 4.0, -1.0};
+  const auto fit = fsr::ScanMatcher().match(map, simulate_scan(map, truth), truth);
+  EXPECT_NEAR(fit.pose.x, truth.x, 0.02);
+  EXPECT_NEAR(fit.pose.y, truth.y, 0.02);
+  EXPECT_NEAR(fit.pose.yaw, truth.yaw, 0.005);
+}
+
+TEST(ScanMatcher, ALostRobotDoesNotFitTheMap)
+{
+  const auto map = warehouse_map();
+  const fsr::Pose2D truth{6.0, 4.0, 0.0};
+  const auto scan = simulate_scan(map, truth);
+  // Localisation believes the robot is 2 m away and turned: outside the search window.
+  const auto fit = fsr::ScanMatcher().match(map, scan, {4.0, 3.2, 0.6});
+  EXPECT_LT(fit.inlier_fraction, 0.6) << "the detector must not judge anomalies from this";
+}
+
 // --- camera & snapshots ---------------------------------------------------------------------------
 
 TEST(Projection, PointsAheadLeftAndBehind)
