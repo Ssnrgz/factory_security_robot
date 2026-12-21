@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/Ssnrgz/factory_security_robot/actions/workflows/ci.yml/badge.svg)](https://github.com/Ssnrgz/factory_security_robot/actions/workflows/ci.yml)
 
+> **Dönem projesi / Term project.**
+
 ROS 2 Humble ve Gazebo 11 üzerinde, bu paket için tasarlanmış **FSR rover** (Ackermann direksiyonlu) **AWS Small Warehouse** dünyasında Nav2 ile sürekli devriye gezer. Devriye boyunca LiDAR'ın gördüğünü referans haritayla karşılaştırır. Haritada olmayan bir nesne (yola bırakılmış bir koli, bir varil) ya da hareket eden bir şey gördüğünde, o nesneyi kameranın görüntüsünde kutu içine alarak fotoğraflar. Fotoğrafı, nesnenin harita konumu ve zamanıyla birlikte bir oturum günlüğüne yazar.
 
 Robot modeli (`urdf/fsr_rover.urdf.xacro`) tamamen temel geometrilerden (kutu, silindir) kurulur; dışarıdan alınmış mesh yoktur. Dingil mesafesi 0,3515 m, iz genişliği 0,406 m, tekerlek yarıçapı 0,0625 m ve direksiyon sınırı 0,60 rad'dır; Nav2 ayarları bu ölçülere göre yapılmıştır. Gövdede 360° 2B LiDAR (15 Hz, 20 m) ve ileri bakan 640×480 RGB kamera vardır.
